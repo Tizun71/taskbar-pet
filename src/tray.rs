@@ -1,4 +1,4 @@
-//! Icon khay hệ thống, thông báo pin yếu và mục "Chạy cùng Windows".
+//! Icon khay hệ thống, thông báo, menu và mục "Chạy cùng Windows".
 
 use std::ptr::{null, null_mut};
 
@@ -9,6 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{PCWSTR, w};
 
 use crate::devices::Device;
+use crate::pomodoro::Question;
 
 pub const CALLBACK: u32 = WM_APP + 2;
 
@@ -19,6 +20,18 @@ const THEME_KEY: PCWSTR =
 
 const MENU_AUTOSTART: usize = 1;
 const MENU_QUIT: usize = 2;
+const MENU_START: usize = 3;
+const MENU_STOP: usize = 4;
+const MENU_SETTINGS: usize = 5;
+
+const DEFAULT_TIP: &str = "Pin thiết bị Bluetooth";
+
+/// Lựa chọn trong menu mà phần còn lại của app phải xử lý.
+pub enum Command {
+    StartFocus,
+    StopPomodoro,
+    OpenSettings,
+}
 
 fn data(hwnd: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
@@ -34,8 +47,16 @@ pub fn add(hwnd: HWND, icon: HICON) {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = CALLBACK;
     data.hIcon = icon;
-    data.szTip = fixed("Pin thiết bị Bluetooth");
+    data.szTip = fixed(DEFAULT_TIP);
     unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
+}
+
+/// Đổi chữ khi trỏ vào icon, `None` là chữ mặc định.
+pub fn set_tip(hwnd: HWND, tip: Option<&str>) {
+    let mut data = data(hwnd);
+    data.uFlags = NIF_TIP;
+    data.szTip = fixed(tip.unwrap_or(DEFAULT_TIP));
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 pub fn remove(hwnd: HWND) {
@@ -47,18 +68,33 @@ pub fn notify_low(hwnd: HWND, devices: &[&Device]) {
         .iter()
         .filter_map(|d| Some(format!("{}: còn {}%", d.name, d.battery?)))
         .collect();
+    notify(hwnd, "Thiết bị sắp hết pin", &lines.join("\n"), NIIF_WARNING);
+}
+
+pub fn notify_question(hwnd: HWND, question: &Question) {
+    notify(hwnd, &question.done, question.ask, NIIF_NONE);
+}
+
+fn notify(hwnd: HWND, title: &str, text: &str, icon: u32) {
     let mut data = data(hwnd);
     data.uFlags = NIF_INFO;
-    data.dwInfoFlags = NIIF_WARNING;
-    data.szInfoTitle = fixed("Thiết bị sắp hết pin");
-    data.szInfo = fixed(&lines.join("\n"));
+    data.dwInfoFlags = icon;
+    data.szInfoTitle = fixed(title);
+    data.szInfo = fixed(text);
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 /// Mở menu tại con trỏ. Hàm này tự bơm message nên không được gọi khi đang mượn state.
-pub fn show_menu(hwnd: HWND) {
+pub fn show_menu(hwnd: HWND, pomodoro_active: bool) -> Option<Command> {
     unsafe {
         let menu = CreatePopupMenu();
+        if pomodoro_active {
+            AppendMenuW(menu, MF_STRING, MENU_STOP, w!("Dừng Pomodoro"));
+        } else {
+            AppendMenuW(menu, MF_STRING, MENU_START, w!("Bắt đầu tập trung"));
+        }
+        AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Cài đặt Pomodoro…"));
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
         let autostart = autostart_enabled();
         let check = if autostart { MF_CHECKED } else { MF_UNCHECKED };
         AppendMenuW(
@@ -78,6 +114,9 @@ pub fn show_menu(hwnd: HWND) {
         let choice = TrackPopupMenu(menu, flags, cursor.x, cursor.y, 0, hwnd, null());
         DestroyMenu(menu);
         match choice as usize {
+            MENU_START => return Some(Command::StartFocus),
+            MENU_STOP => return Some(Command::StopPomodoro),
+            MENU_SETTINGS => return Some(Command::OpenSettings),
             MENU_AUTOSTART => set_autostart(!autostart),
             MENU_QUIT => {
                 DestroyWindow(hwnd);
@@ -85,6 +124,7 @@ pub fn show_menu(hwnd: HWND) {
             _ => {}
         }
     }
+    None
 }
 
 fn autostart_enabled() -> bool {

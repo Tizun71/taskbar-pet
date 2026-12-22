@@ -41,7 +41,9 @@ pub struct Alerts {
 
 impl Alerts {
     /// Trả về các thiết bị cần báo ngay bây giờ. Mỗi lần tụt pin chỉ báo một lần.
-    pub fn check<'a>(&mut self, devices: &'a [Device]) -> Vec<&'a Device> {
+    /// Khi `quiet`, chỉ báo pin sắp cạn; phần còn lại chờ lần gọi không `quiet` sau đó.
+    pub fn check<'a>(&mut self, devices: &'a [Device], quiet: bool) -> Vec<&'a Device> {
+        let limit = if quiet { CRITICAL } else { LOW };
         let mut due = Vec::new();
         for device in devices.iter().filter(|d| d.connected) {
             let Some(battery) = device.battery else {
@@ -49,7 +51,7 @@ impl Alerts {
             };
             if battery >= REARM {
                 self.notified.retain(|&id| id != device.id);
-            } else if battery <= LOW && !self.notified.contains(&device.id) {
+            } else if battery <= limit && !self.notified.contains(&device.id) {
                 self.notified.push(device.id);
                 due.push(device);
             }
@@ -92,7 +94,7 @@ mod tests {
     #[test]
     fn alert_fires_once_until_recharged() {
         let mut alerts = Alerts::default();
-        let mut fires = |b| alerts.check(&[device(1, true, Some(b))]).len();
+        let mut fires = |b| alerts.check(&[device(1, true, Some(b))], false).len();
         assert_eq!(fires(21), 0);
         assert_eq!(fires(20), 1);
         assert_eq!(fires(15), 0);
@@ -106,9 +108,21 @@ mod tests {
     fn alert_ignores_stale_battery_of_disconnected_device() {
         assert!(
             Alerts::default()
-                .check(&[device(1, false, Some(5))])
+                .check(&[device(1, false, Some(5))], false)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn quiet_alerts_wait_unless_battery_is_critical() {
+        let mut alerts = Alerts::default();
+        let mut fires = |b, quiet| alerts.check(&[device(1, true, Some(b))], quiet).len();
+        assert_eq!(fires(15, true), 0);
+        assert_eq!(fires(15, false), 1);
+        assert_eq!(fires(14, false), 0);
+        assert_eq!(fires(30, true), 0);
+        assert_eq!(fires(5, true), 1);
+        assert_eq!(fires(5, false), 0);
     }
 
     #[test]

@@ -50,7 +50,8 @@ pub struct World {
     /// Tốc độ chạy, pixel mỗi giây, đã nhân DPI.
     pub speed: f32,
     pub mood: Mood,
-    pub hovered: bool,
+    /// Phải đứng yên: đang được hover, đang trong giờ tập trung hoặc đang giơ biển.
+    pub still: bool,
 }
 
 /// Gia tốc rơi, tính theo tốc độ chạy để tự nhân DPI.
@@ -147,9 +148,9 @@ impl Pet {
         match self.action {
             Action::Happy if !finished_loop => {}
             Action::Happy | Action::Sad | Action::Down | Action::Airborne => self.rest(),
-            Action::Run if world.hovered => self.rest(),
+            Action::Run if world.still => self.rest(),
             Action::Run => self.run(dt_ms, world),
-            Action::Idle if world.hovered => {}
+            Action::Idle if world.still => {}
             Action::Idle => {
                 self.rest_ms = self.rest_ms.saturating_sub(dt_ms);
                 if self.rest_ms == 0 {
@@ -222,13 +223,13 @@ impl Pet {
 mod tests {
     use super::*;
 
-    fn world(mood: Mood, hovered: bool) -> World {
+    fn world(mood: Mood, still: bool) -> World {
         World {
             min_x: 0.0,
             max_x: 500.0,
             speed: 100.0,
             mood,
-            hovered,
+            still,
         }
     }
 
@@ -258,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_stops_running_until_mouse_leaves() {
+    fn keeps_still_until_allowed_to_run_again() {
         let mut pet = Pet::new(250.0, 7);
         assert!(step_until(
             &mut pet,

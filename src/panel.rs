@@ -1,4 +1,4 @@
-//! Vẽ bảng thông số thiết bị.
+//! Vẽ bảng thông số thiết bị. Biển Pomodoro dùng chung màu và các hàm vẽ ở đây.
 
 use windows_sys::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -9,12 +9,17 @@ use crate::status::LOW;
 use crate::surface::Surface;
 
 /// Màu dạng 0xRRGGBB.
-struct Theme {
-    background: u32,
-    border: u32,
-    text: u32,
+pub struct Theme {
+    pub background: u32,
+    pub border: u32,
+    pub text: u32,
     muted: u32,
     danger: u32,
+    pub accent: u32,
+    pub accent_hover: u32,
+    pub accent_text: u32,
+    pub button: u32,
+    pub button_hover: u32,
 }
 
 const LIGHT: Theme = Theme {
@@ -23,6 +28,11 @@ const LIGHT: Theme = Theme {
     text: 0x1B1B1B,
     muted: 0x5F5F5F,
     danger: 0xC42B1C,
+    accent: 0x005FB8,
+    accent_hover: 0x196EBF,
+    accent_text: 0xFFFFFF,
+    button: 0xFFFFFF,
+    button_hover: 0xEDEDED,
 };
 const DARK: Theme = Theme {
     background: 0x2B2B2B,
@@ -30,7 +40,16 @@ const DARK: Theme = Theme {
     text: 0xFFFFFF,
     muted: 0xB4B4B4,
     danger: 0xFF99A4,
+    accent: 0x60CDFF,
+    accent_hover: 0x5BBCE9,
+    accent_text: 0x000000,
+    button: 0x373737,
+    button_hover: 0x454545,
 };
+
+pub fn theme(light: bool) -> &'static Theme {
+    if light { &LIGHT } else { &DARK }
+}
 
 struct Row {
     /// Ký tự trong font Segoe MDL2 Assets, có sẵn trên Windows 10 và 11.
@@ -40,9 +59,24 @@ struct Row {
     color: u32,
 }
 
-pub fn render(devices: &[Device], dpi: u32, light: bool) -> Option<Surface> {
-    let theme = if light { &LIGHT } else { &DARK };
-    let rows = rows(devices, theme);
+/// `timer` là dòng Pomodoro ở đầu bảng: tên quãng và thời gian còn lại.
+pub fn render(
+    timer: Option<&(&str, String)>,
+    devices: &[Device],
+    dpi: u32,
+    light: bool,
+) -> Option<Surface> {
+    let theme = theme(light);
+    let mut rows = rows(devices, theme);
+    if let Some((name, left)) = timer {
+        let row = Row {
+            icon: Some(0xE916), // đồng hồ bấm giờ
+            name: wide(name),
+            value: wide(left),
+            color: theme.text,
+        };
+        rows.insert(0, row);
+    }
     unsafe {
         let font = create_font(px(14, dpi), w!("Segoe UI"));
         let icon_font = create_font(px(16, dpi), w!("Segoe MDL2 Assets"));
@@ -53,7 +87,7 @@ pub fn render(devices: &[Device], dpi: u32, light: bool) -> Option<Surface> {
     }
 }
 
-unsafe fn create_font(height: i32, face: PCWSTR) -> HFONT {
+pub unsafe fn create_font(height: i32, face: PCWSTR) -> HFONT {
     unsafe {
         CreateFontW(
             -height,
@@ -86,7 +120,7 @@ fn glyph(kind: Kind) -> u16 {
     }
 }
 
-fn px(value: i32, dpi: u32) -> i32 {
+pub fn px(value: i32, dpi: u32) -> i32 {
     value * dpi as i32 / 96
 }
 
@@ -120,7 +154,7 @@ fn rows(devices: &[Device], theme: &Theme) -> Vec<Row> {
     rows
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
@@ -186,36 +220,56 @@ unsafe fn draw(
         SelectObject(surface.dc, old);
     }
     let border = px(1, dpi).max(1) as f32;
-    shape(&mut surface, px(8, dpi) as f32, border, theme.border);
+    let whole = RECT {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    shape(&mut surface, whole, px(8, dpi) as f32, border, theme.border);
     Some(surface)
 }
 
-unsafe fn text_width(dc: HDC, text: &[u16]) -> i32 {
+pub unsafe fn text_width(dc: HDC, text: &[u16]) -> i32 {
     let mut size = SIZE { cx: 0, cy: 0 };
     unsafe { GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size) };
     size.cx
 }
 
-unsafe fn draw_text(dc: HDC, text: &[u16], mut area: RECT, color: u32, format: DRAW_TEXT_FORMAT) {
+pub unsafe fn draw_text(
+    dc: HDC,
+    text: &[u16],
+    mut area: RECT,
+    color: u32,
+    format: DRAW_TEXT_FORMAT,
+) {
     if text.is_empty() {
         return;
     }
-    // COLORREF là 0xBBGGRR.
-    let colorref: COLORREF = (color & 0xFF) << 16 | color & 0xFF00 | color >> 16;
     let format = format | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
     unsafe {
-        SetTextColor(dc, colorref);
+        SetTextColor(dc, colorref(color));
         DrawTextW(dc, text.as_ptr(), text.len() as i32, &mut area, format);
     }
 }
 
-/// GDI không ghi alpha, nên alpha của cả bảng được đặt ở đây, kèm bo góc và viền.
-fn shape(surface: &mut Surface, radius: f32, border: f32, border_color: u32) {
+/// Đổi 0xRRGGBB sang COLORREF 0xBBGGRR.
+pub fn colorref(color: u32) -> COLORREF {
+    (color & 0xFF) << 16 | color & 0xFF00 | color >> 16
+}
+
+/// GDI không ghi alpha, nên alpha của vùng `area` được đặt ở đây, kèm bo góc và viền.
+pub fn shape(surface: &mut Surface, area: RECT, radius: f32, border: f32, border_color: u32) {
     let width = surface.width;
-    let (half_w, half_h) = (width as f32 / 2.0, surface.height as f32 / 2.0);
+    let half_w = (area.right - area.left) as f32 / 2.0;
+    let half_h = (area.bottom - area.top) as f32 / 2.0;
     for (i, pixel) in surface.pixels().iter_mut().enumerate() {
-        let x = (i as i32 % width) as f32 + 0.5 - half_w;
-        let y = (i as i32 / width) as f32 + 0.5 - half_h;
+        let (column, row) = (i as i32 % width, i as i32 / width);
+        if !(area.left..area.right).contains(&column) || !(area.top..area.bottom).contains(&row) {
+            continue;
+        }
+        let x = (column - area.left) as f32 + 0.5 - half_w;
+        let y = (row - area.top) as f32 + 0.5 - half_h;
         // Khoảng cách có dấu tới mép hình chữ nhật bo góc, âm là bên trong.
         let qx = x.abs() - half_w + radius;
         let qy = y.abs() - half_h + radius;
